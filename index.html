@@ -6,9 +6,8 @@
 <title>Prenotazione sale — Oratori di Mendrisio</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
-<!-- Librerie copiate nel sito (versione fissa): xlsx 0.18.5, supabase-js 2.119.2 -->
-<script src="vendor/xlsx.full.min.js"></script>
-<script src="vendor/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   :root{
     --stone:#EAE3D3; --stone-dark:#DCD2BA;
@@ -109,6 +108,7 @@
   .cal-cell .chip{margin-top:4px;font-size:0.72rem;padding:2px 6px;border-radius:2px;color:#fff;display:block;line-height:1.3;cursor:pointer;}
   .chip.sg{background:var(--san-giovanni);}
   .chip.sm{background:var(--santa-maria);}
+  .chip.res{background-image:repeating-linear-gradient(45deg,rgba(255,255,255,.22) 0 4px,transparent 4px 8px);}
 
   .daylist{margin-top:22px;}
   .daylist h3{font-size:1rem;margin-bottom:10px;}
@@ -119,6 +119,9 @@
   .status-tag.pending{background:#FBF0DC;color:var(--gold);}
   .status-tag.rejected{background:#F7E9E3;color:var(--burgundy-dark);}
   .status-tag.cancelled{background:#ECE8DD;color:var(--ink-soft);text-decoration:line-through;}
+  .status-tag.archived{background:#E4E1EC;color:#4A4470;margin-left:4px;}
+  .banner.warn{background:#FBF0DC;border:1px solid var(--gold);color:#6b5115;}
+  table.report th.num,table.report td.num{text-align:right;}
   td.azioni{white-space:nowrap;}
   td.azioni .btn + .btn{margin-left:6px;}
 
@@ -168,6 +171,7 @@
       <button data-page="calendario">Calendario</button>
       <button data-page="report">Report <span class="lock">🔒</span></button>
       <button data-page="approvazione">Approvazione <span class="lock">🔒</span><span class="badge" id="pendingBadge" style="display:none;"></span></button>
+      <button data-page="riserva">Riserva date <span class="lock">🔒</span></button>
     </nav>
   </header>
 
@@ -211,6 +215,7 @@
             <label class="field"><span class="lbl">Orario desiderato <span class="req">*</span></span><input type="time" name="orario" required></label>
           </div>
           <p class="hint" id="dataHint" style="margin-top:-6px;">Le richieste vanno inoltrate almeno 15 giorni prima della data desiderata (art. 6 del regolamento). Per richieste urgenti: tel. +41 91 646 88 69 (Lu–Ve 9.00–11.30).</p>
+          <div class="banner warn" id="riservaWarn"></div>
         </fieldset>
 
         <fieldset>
@@ -281,7 +286,7 @@
       <div class="legend">
         <span><span class="dot" style="background:var(--santa-maria)"></span>Oratorio Santa Maria</span>
         <span><span class="dot" style="background:var(--san-giovanni)"></span>Oratorio San Giovanni</span>
-        <span style="color:var(--ink-soft)">Sono mostrate solo le prenotazioni confermate</span>
+        <span style="color:var(--ink-soft)">Sono mostrate solo le prenotazioni confermate e non archiviate</span>
       </div>
       <div class="cal-grid" id="calGrid"></div>
       <div class="daylist" id="dayList" style="display:none;">
@@ -309,8 +314,16 @@
             <option value="rejected">Rifiutate</option>
             <option value="cancelled">Annullate</option>
           </select>
+          <select id="fArchivio">
+            <option value="">Attive e archiviate</option>
+            <option value="attive">Solo attive</option>
+            <option value="archiviate">Solo archiviate</option>
+          </select>
         </div>
-        <button class="btn ghost" id="exportBtn">Esporta in Excel</button>
+        <div class="filters">
+          <button class="btn ghost" id="archiviaBtn">Archivia prenotazioni passate</button>
+          <button class="btn ghost" id="exportBtn">Esporta in Excel</button>
+        </div>
       </div>
       <div id="reportEsitoPanel"></div>
       <div style="overflow-x:auto;">
@@ -323,6 +336,14 @@
         <span class="serif">Nessuna prenotazione</span>
         Le richieste inviate dal modulo compariranno qui.
       </div>
+    </div>
+    <div class="sheet" id="statsContent" style="display:none;">
+      <div class="report-toolbar">
+        <h2 class="serif" style="margin:0;font-size:1.3rem;">Statistica annua di occupazione</h2>
+        <div class="filters"><select id="fAnno"></select></div>
+      </div>
+      <p class="hint" style="margin-top:-6px;margin-bottom:16px;">Conta le prenotazioni confermate, comprese quelle archiviate; quelle rifiutate o annullate sono escluse. Un giorno è "occupato" se c'è almeno una prenotazione confermata in quello spazio. L'esportazione in Excel include un foglio con la statistica dell'anno scelto.</p>
+      <div id="statsBody"></div>
     </div>
   </section>
 
@@ -340,6 +361,51 @@
     </div>
   </section>
 
+  <!-- ============ PAGINA 5: RISERVA SU PIÙ GIORNI (protetta) ============ -->
+  <section class="page" id="page-riserva">
+    <div class="sheet" id="riservaLoginSheet" style="display:none;"></div>
+    <div class="sheet" id="riservaContent" style="display:none;">
+      <h2 class="serif" style="margin-top:0;font-size:1.3rem;">Riserva uno spazio su più giorni</h2>
+      <p class="hint" style="margin-top:-4px;margin-bottom:22px;">Funzione riservata ai responsabili. La riserva viene inserita direttamente come <strong>confermata</strong> e compare subito nel Calendario. Il preavviso di 15 giorni qui non si applica.</p>
+      <form id="riservaForm" novalidate>
+        <fieldset>
+          <legend>Spazio</legend>
+          <div class="room-pick">
+            <label class="room-opt">
+              <input type="radio" name="rSpazio" value="Oratorio Santa Maria">
+              <div><div class="name">Oratorio Santa Maria</div>
+              <div class="desc">via Santa Maria 5</div></div>
+            </label>
+            <label class="room-opt">
+              <input type="radio" name="rSpazio" value="Oratorio San Giovanni">
+              <div><div class="name">Oratorio San Giovanni</div>
+              <div class="desc">via Vecchio Ginnasio 26</div></div>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Periodo</legend>
+          <div class="grid2">
+            <label class="field"><span class="lbl">Dal <span class="req">*</span></span><input type="date" id="rDal"></label>
+            <label class="field"><span class="lbl">Al <span class="req">*</span></span><input type="date" id="rAl"></label>
+            <label class="field"><span class="lbl">Orario (facoltativo)</span><input type="time" id="rOrario">
+              <span class="hint">Lascia vuoto per riservare le giornate intere.</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Riservato per <span class="req">*</span></legend>
+          <label class="field"><input type="text" id="rPer" maxlength="120" placeholder="es. Campo estivo, Catechismo, Festa patronale"></label>
+        </fieldset>
+
+        <button type="submit" class="btn" id="riservaBtn">Inserisci riserva</button>
+        <div class="banner ok" id="riservaOk"></div>
+        <div class="banner err" id="riservaErr"></div>
+      </form>
+    </div>
+  </section>
+
 </div>
 
 <script>
@@ -354,9 +420,6 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 // l'account attualmente collegato nel browser.
 const GMAIL_ACCOUNT = 'amministrazioneparrocchiale@gmail.com';
 /* ============================================================ */
-
-// Impedisce che l'app venga caricata dentro un iframe di un altro sito (clickjacking)
-if (window.top !== window.self) { window.top.location = window.location.href; }
 
 (function(){
   const configOk = !SUPABASE_URL.startsWith('INSERISCI') && !SUPABASE_ANON_KEY.startsWith('INSERISCI');
@@ -376,6 +439,23 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
   }
 
   const STATUS_LABEL = { confirmed:'Confermata', pending:'In attesa', rejected:'Rifiutata', cancelled:'Annullata' };
+
+  // "12/07/2027" oppure "dal 12/07/2027 al 18/07/2027" per le riserve su più giorni
+  function periodo(b){
+    return (b.data_fine && b.data_fine !== b.data)
+      ? `dal ${fmtDate(b.data)} al ${fmtDate(b.data_fine)}`
+      : fmtDate(b.data);
+  }
+  function fineDi(b){ return b.data_fine || b.data; }
+  function oggiIso(){ return isoOf(new Date()); }
+  // elenco di tutti i giorni (AAAA-MM-GG) coperti da una prenotazione
+  function giorniDi(b){
+    const out = [], last = fineDi(b);
+    const d = new Date(b.data + 'T00:00:00');
+    let iso = b.data, n = 0;
+    while(iso <= last && n < 400){ out.push(iso); d.setDate(d.getDate()+1); iso = isoOf(d); n++; }
+    return out;
+  }
 
   // ---------- Pagamento (pagina con QR TWINT e tariffe) ----------
   function motivazionePagamento(b){
@@ -470,7 +550,7 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
   async function updatePendingBadge(){
     const badge = document.getElementById('pendingBadge');
     if(!sb || !currentSession){ badge.style.display = 'none'; return; }
-    const { count, error } = await sb.from('prenotazioni').select('id', { count:'exact', head:true }).eq('status','pending');
+    const { count, error } = await sb.from('prenotazioni').select('id', { count:'exact', head:true }).eq('status','pending').eq('archiviata', false);
     if(error || !count){ badge.style.display = 'none'; return; }
     badge.textContent = count;
     badge.style.display = 'inline-block';
@@ -488,6 +568,7 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
       if(btn.dataset.page === 'calendario') renderCalendar();
       if(btn.dataset.page === 'report') initReport();
       if(btn.dataset.page === 'approvazione') initApprovazione();
+      if(btn.dataset.page === 'riserva') initRiserva();
     });
   });
 
@@ -495,7 +576,7 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
   document.querySelectorAll('.room-opt').forEach(opt=>{
     const input = opt.querySelector('input');
     input.addEventListener('change', ()=>{
-      document.querySelectorAll('.room-opt').forEach(o=>o.classList.remove('sel'));
+      opt.parentElement.querySelectorAll('.room-opt').forEach(o=>o.classList.remove('sel'));
       opt.classList.add('sel');
     });
   });
@@ -509,6 +590,7 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
   // ---------- Preavviso minimo di 15 giorni (art. 6 del regolamento) ----------
   const GIORNI_PREAVVISO = 15;
   const dataInput = document.getElementById('dataInput');
+  let riservaMsg = ''; // messaggio se la data scelta cade in un periodo riservato dai responsabili
   function primaDataPrenotabile(){
     const d = new Date();
     d.setHours(0,0,0,0);
@@ -523,18 +605,47 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
     dataInput.setCustomValidity(
       dataInput.value && dataInput.value < iso
         ? `Le richieste vanno inoltrate almeno ${GIORNI_PREAVVISO} giorni prima: la prima data disponibile è il ${d}/${m}/${y}. Per urgenze chiamare il +41 91 646 88 69.`
-        : ''
+        : riservaMsg
     );
   }
   aggiornaDataMinima();
   dataInput.addEventListener('input', aggiornaDataMinima);
   dataInput.addEventListener('change', aggiornaDataMinima);
 
+  // ---------- Avviso e blocco se la data cade in una riserva dei responsabili ----------
+  const riservaWarn = document.getElementById('riservaWarn');
+  let riservaCheckId = 0;
+  async function controllaRiserva(){
+    const sel = form.querySelector('input[name="spazio"]:checked');
+    const d = dataInput.value;
+    const myId = ++riservaCheckId;
+    riservaMsg = '';
+    riservaWarn.style.display = 'none';
+    if(sb && sel && d){
+      const { data, error } = await sb.from('prenotazioni')
+        .select('data,data_fine,riservato_per')
+        .eq('spazio', sel.value).eq('status','confirmed').eq('archiviata', false)
+        .not('riservato_per', 'is', null)
+        .lte('data', d).or(`data.gte.${d},data_fine.gte.${d}`);
+      if(myId !== riservaCheckId) return; // nel frattempo è stata scelta un'altra data
+      if(!error && data && data.length){
+        const r = data[0];
+        const quando = (r.data_fine && r.data_fine !== r.data) ? periodo(r) : 'il ' + fmtDate(r.data);
+        riservaMsg = `${sel.value} è riservato ${quando} (${r.riservato_per}). Scegli un'altra data oppure l'altro oratorio.`;
+        riservaWarn.textContent = riservaMsg;
+        riservaWarn.style.display = 'block';
+      }
+    }
+    aggiornaDataMinima();
+  }
+  dataInput.addEventListener('change', controllaRiserva);
+  form.querySelectorAll('input[name="spazio"]').forEach(r=>r.addEventListener('change', controllaRiserva));
+
   form.addEventListener('submit', async function(e){
     e.preventDefault();
     bannerOk.style.display='none';
     bannerErr.style.display='none';
-    aggiornaDataMinima(); // ricalcola nel caso la pagina sia rimasta aperta da ieri
+    await controllaRiserva(); // ricalcola preavviso e riserve (la pagina potrebbe essere aperta da ieri)
 
     if(!form.checkValidity()){
       form.reportValidity();
@@ -573,16 +684,17 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
 
     if(error){
       console.error(error);
-      if(error.message && error.message.indexOf('Troppe richieste') !== -1){
-        bannerErr.textContent = error.message + '. Per informazioni: tel. +41 91 646 88 69 (Lu–Ve 9.00–11.30).';
+      if(/riservat/i.test(error.message || '')){
+        riservaWarn.textContent = 'Lo spazio è riservato nella data scelta: scegli un\'altra data oppure l\'altro oratorio.';
+        riservaWarn.style.display = 'block';
       } else {
-        bannerErr.textContent = "Alcuni campi obbligatori non sono stati compilati, oppure c'è stato un problema di connessione. Controlla il modulo e riprova.";
+        bannerErr.style.display='block';
       }
-      bannerErr.style.display='block';
       return;
     }
 
     form.reset();
+    riservaMsg = ''; riservaWarn.style.display = 'none';
     document.querySelectorAll('.room-opt').forEach(o=>o.classList.remove('sel'));
     bannerOk.style.display='block';
     window.scrollTo({top:0, behavior:'smooth'});
@@ -608,7 +720,12 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
     if(sb){
       const start = isoOf(new Date(calCursor.getFullYear(), calCursor.getMonth()-1, 1));
       const end = isoOf(new Date(calCursor.getFullYear(), calCursor.getMonth()+2, 0));
-      const { data, error } = await sb.from('prenotazioni').select('id,data,orario,spazio,tipo_evento,status').eq('status','confirmed').gte('data', start).lte('data', end);
+      // senza login si possono leggere solo alcune colonne (niente dati personali)
+      const cols = currentSession ? '*' : 'id,data,data_fine,orario,spazio,tipo_evento,status,riservato_per';
+      // include anche le riserve iniziate prima ma che proseguono nel periodo mostrato
+      const { data, error } = await sb.from('prenotazioni').select(cols).eq('status','confirmed').eq('archiviata', false)
+        .lte('data', end).or(`data.gte.${start},data_fine.gte.${start}`);
+      if(error) console.error(error);
       if(!error) list = data || [];
     }
 
@@ -619,7 +736,15 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
     gridStart.setDate(gridStart.getDate() - startOffset);
 
     const byDate = {};
-    list.forEach(b=>{ (byDate[b.data] = byDate[b.data]||[]).push(b); });
+    list.forEach(b=>{
+      const last = (b.data_fine && b.data_fine > b.data) ? b.data_fine : b.data;
+      const d = new Date(b.data + 'T00:00:00');
+      let iso = b.data, n = 0;
+      while(iso <= last && n < 400){
+        (byDate[iso] = byDate[iso]||[]).push(b);
+        d.setDate(d.getDate()+1); iso = isoOf(d); n++;
+      }
+    });
 
     for(let i=0;i<42;i++){
       const cellDate = new Date(gridStart); cellDate.setDate(gridStart.getDate()+i);
@@ -630,8 +755,10 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
       cell.appendChild(num);
       (byDate[iso]||[]).forEach(b=>{
         const chip = document.createElement('span');
-        chip.className = 'chip ' + (b.spazio.includes('Giovanni') ? 'sg' : 'sm');
-        chip.textContent = (b.orario||'') + ' Occupato';
+        chip.className = 'chip ' + (b.spazio.includes('Giovanni') ? 'sg' : 'sm') + (b.riservato_per ? ' res' : '');
+        chip.textContent = b.riservato_per
+          ? 'Riservato: ' + b.riservato_per
+          : (b.orario||'') + ' ' + (b.nome || b.tipo_evento || '');
         chip.addEventListener('click', ()=>showDayList(iso, byDate[iso]));
         cell.appendChild(chip);
       });
@@ -652,8 +779,11 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
     bookings.forEach(b=>{
       const row = document.createElement('div');
       row.className='booking-row';
+      const meta = b.riservato_per
+        ? `Riservato per ${escapeHtml(b.riservato_per)} · ${escapeHtml(periodo(b))}`
+        : `${b.nome ? escapeHtml(b.nome) + ' · ' : ''}${escapeHtml(b.tipo_evento||'')}`;
       row.innerHTML = `<div><strong>${escapeHtml(b.orario||'—')} · ${escapeHtml(b.spazio)}</strong>
-        <div class="meta">Occupato · ${escapeHtml(b.tipo_evento||'')}</div></div>
+        <div class="meta">${meta}</div></div>
         <span class="status-tag confirmed">Confermata</span>`;
       body.appendChild(row);
     });
@@ -742,12 +872,15 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
     updatePendingBadge();
     if(document.getElementById('page-report').classList.contains('active')) initReport();
     if(document.getElementById('page-approvazione').classList.contains('active')) initApprovazione();
+    if(document.getElementById('page-riserva').classList.contains('active')) initRiserva();
   }
 
   // ---------- Report ----------
   async function initReport(){
     const loginSheet = document.getElementById('reportLoginSheet');
     const content = document.getElementById('reportContent');
+    const stats = document.getElementById('statsContent');
+    stats.style.display = 'none';
     if(!currentSession){
       loginSheet.style.display='block'; content.style.display='none';
       loginSheet.innerHTML = loginFormHtml('report');
@@ -758,12 +891,14 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
       showUnauthorized(loginSheet, content, 'report');
       return;
     }
-    loginSheet.style.display='none'; content.style.display='block';
+    loginSheet.style.display='none'; content.style.display='block'; stats.style.display='block';
     renderReport();
   }
 
   document.getElementById('fSpazio').addEventListener('change', renderReport);
   document.getElementById('fStato').addEventListener('change', renderReport);
+  document.getElementById('fArchivio').addEventListener('change', renderReport);
+  document.getElementById('fAnno').addEventListener('change', renderReport);
 
   async function fetchAllBookings(){
     if(!sb || !currentSession) return [];
@@ -773,11 +908,17 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
   }
 
   async function renderReport(){
-    let list = await fetchAllBookings();
+    const all = await fetchAllBookings();
+    renderStatistica(all);
+    let list = all;
     const fSpazio = document.getElementById('fSpazio').value;
     const fStato = document.getElementById('fStato').value;
     if(fSpazio) list = list.filter(b=>b.spazio===fSpazio);
     if(fStato) list = list.filter(b=>b.status===fStato);
+    const fArch = document.getElementById('fArchivio').value;
+    if(fArch === 'attive') list = list.filter(b=>!b.archiviata);
+    if(fArch === 'archiviate') list = list.filter(b=>b.archiviata);
+    const oggi = oggiIso();
 
     const body = document.getElementById('reportBody');
     const empty = document.getElementById('reportEmpty');
@@ -787,16 +928,19 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
 
     list.forEach(b=>{
       const tr = document.createElement('tr');
-      const esitoBtn = b.status !== 'pending'
+      const esitoBtn = (b.status !== 'pending' && !b.riservato_per)
         ? `<a class="btn ghost small" target="_blank" rel="noopener" href="${escapeHtml(gmailLink(esitoEmail(b)))}">✉ Invia esito</a>` : '';
-      const annullaBtn = (b.status === 'confirmed' || b.status === 'pending')
+      const archBtn = b.archiviata
+        ? `<button class="btn ghost small" type="button" data-unarch="${b.id}">Ripristina</button>`
+        : (fineDi(b) < oggi ? `<button class="btn ghost small" type="button" data-arch="${b.id}">Archivia</button>` : '');
+      const annullaBtn = (!b.archiviata && (b.status === 'confirmed' || b.status === 'pending'))
         ? `<button class="btn ghost small" type="button" data-cancel="${b.id}">Annulla</button>` : '';
       tr.innerHTML = `
-        <td>${fmtDate(b.data)}</td><td>${escapeHtml(b.orario)}</td><td>${escapeHtml(b.spazio)}</td>
+        <td>${escapeHtml(periodo(b))}</td><td>${escapeHtml(b.orario)}</td><td>${escapeHtml(b.spazio)}</td>
         <td>${escapeHtml(b.tipo_evento)}</td><td>${escapeHtml(b.nome)}</td><td>${escapeHtml(b.telefono)}</td>
         <td>${escapeHtml(b.email)}</td>
-        <td><span class="status-tag ${b.status}">${STATUS_LABEL[b.status]||b.status}</span></td>
-        <td class="azioni">${esitoBtn}${annullaBtn}</td>`;
+        <td><span class="status-tag ${b.status}">${STATUS_LABEL[b.status]||b.status}</span>${b.archiviata ? '<span class="status-tag archived">Archiviata</span>' : ''}</td>
+        <td class="azioni">${esitoBtn}${annullaBtn}${archBtn}</td>`;
       body.appendChild(tr);
     });
 
@@ -806,11 +950,103 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
         if(b) annullaPrenotazione(b, btn);
       });
     });
+
+    body.querySelectorAll('button[data-arch],button[data-unarch]').forEach(btn=>{
+      btn.addEventListener('click', async ()=>{
+        const archivia = !!btn.dataset.arch;
+        btn.disabled = true;
+        const { data: upd, error } = await sb.from('prenotazioni')
+          .update({ archiviata: archivia }).eq('id', btn.dataset.arch || btn.dataset.unarch).select('id');
+        if(error || !upd || !upd.length){
+          console.error(error);
+          btn.disabled = false;
+          alert('Operazione non riuscita. Verifica di aver eseguito l\'aggiornamento SQL (colonna "archiviata").');
+          return;
+        }
+        renderReport();
+        updatePendingBadge();
+      });
+    });
+  }
+
+  // ---------- Archiviazione delle prenotazioni passate (solo responsabili) ----------
+  document.getElementById('archiviaBtn').addEventListener('click', async ()=>{
+    if(!sb || !currentSession || !(await isResponsabile())) return;
+    const oggi = oggiIso();
+    const daArchiviare = (await fetchAllBookings()).filter(b=>!b.archiviata && fineDi(b) < oggi);
+    if(!daArchiviare.length){ alert('Non ci sono prenotazioni passate da archiviare.'); return; }
+    const ok = confirm(`Archiviare ${daArchiviare.length} prenotazioni concluse prima di oggi?\n\nSpariranno dal Calendario (e le richieste in attesa ormai scadute spariranno da Approvazione), ma resteranno nel Report e nella statistica annua. Si possono ripristinare una per una.`);
+    if(!ok) return;
+    const { error } = await sb.from('prenotazioni')
+      .update({ archiviata: true })
+      .eq('archiviata', false).lt('data', oggi)
+      .or(`data_fine.is.null,data_fine.lt.${oggi}`);
+    if(error){
+      console.error(error);
+      alert('Archiviazione non riuscita. Verifica di aver eseguito l\'aggiornamento SQL (colonna "archiviata").');
+      return;
+    }
+    renderReport();
+    updatePendingBadge();
+  });
+
+  // ---------- Statistica annua di occupazione ----------
+  const SPAZI = ['Oratorio Santa Maria','Oratorio San Giovanni'];
+  const CATEGORIE = ['Compleanni','Pranzi / Cene','Manifestazioni / associazioni','Riserve responsabili','Altro'];
+  function categoria(b){
+    if(b.riservato_per) return 'Riserve responsabili';
+    const t = b.tipo_evento || '';
+    if(t.startsWith('Compleanno')) return 'Compleanni';
+    if(t.startsWith('Pranzi')) return 'Pranzi / Cene';
+    if(t.startsWith('Manifestazione')) return 'Manifestazioni / associazioni';
+    return 'Altro';
+  }
+  function calcolaStatistica(list, anno){
+    const y = String(anno);
+    const giorniAnno = ((anno%4===0 && anno%100!==0) || anno%400===0) ? 366 : 365;
+    const res = {};
+    SPAZI.forEach(s=>{ res[s] = { pren:0, giorni:new Set(), mesi:Array.from({length:12}, ()=>new Set()), cat:{} }; });
+    list.filter(b=>b.status === 'confirmed').forEach(b=>{
+      const r = res[b.spazio]; if(!r) return;
+      const gg = giorniDi(b).filter(g=>g.startsWith(y));
+      if(!gg.length) return;
+      r.pren++;
+      const c = categoria(b); r.cat[c] = (r.cat[c]||0) + 1;
+      gg.forEach(g=>{ r.giorni.add(g); r.mesi[Number(g.slice(5,7))-1].add(g); });
+    });
+    return { res, giorniAnno };
+  }
+  function renderStatistica(list){
+    const sel = document.getElementById('fAnno');
+    const anni = new Set([new Date().getFullYear()]);
+    list.forEach(b=>{ anni.add(Number(b.data.slice(0,4))); if(b.data_fine) anni.add(Number(b.data_fine.slice(0,4))); });
+    const ordinati = [...anni].sort((a,b)=>b-a).map(String);
+    const prev = sel.value || String(new Date().getFullYear());
+    sel.innerHTML = ordinati.map(a=>`<option value="${a}">${a}</option>`).join('');
+    sel.value = ordinati.includes(prev) ? prev : ordinati[0];
+    const anno = Number(sel.value);
+    const { res, giorniAnno } = calcolaStatistica(list, anno);
+    const pct = n => (n / giorniAnno * 100).toFixed(1).replace('.', ',') + '%';
+
+    let html = `<div style="overflow-x:auto;"><table class="report"><thead><tr><th>Spazio</th><th class="num">Prenotazioni</th><th class="num">Giorni occupati</th><th class="num">Occupazione</th>`
+      + CATEGORIE.map(c=>`<th class="num">${c}</th>`).join('') + `</tr></thead><tbody>`;
+    SPAZI.forEach(s=>{
+      const r = res[s];
+      html += `<tr><td>${s}</td><td class="num">${r.pren}</td><td class="num">${r.giorni.size}</td><td class="num">${pct(r.giorni.size)}</td>`
+        + CATEGORIE.map(c=>`<td class="num">${r.cat[c]||0}</td>`).join('') + `</tr>`;
+    });
+    html += `</tbody></table></div>`;
+    html += `<h3 class="serif" style="font-size:1rem;margin:26px 0 8px;">Giorni occupati per mese — ${anno}</h3>`
+      + `<div style="overflow-x:auto;"><table class="report"><thead><tr><th>Spazio</th>`
+      + MONTHS.map(m=>`<th class="num">${m.slice(0,3)}</th>`).join('') + `</tr></thead><tbody>`;
+    SPAZI.forEach(s=>{ html += `<tr><td>${s}</td>` + res[s].mesi.map(m=>`<td class="num">${m.size}</td>`).join('') + `</tr>`; });
+    html += `</tbody></table></div>`;
+    document.getElementById('statsBody').innerHTML = html;
   }
 
   // ---------- Annullamento (disdetta) ----------
   async function annullaPrenotazione(b, btn){
-    const ok = confirm(`Annullare la prenotazione di ${b.nome}?\n\n${b.spazio}\n${fmtDate(b.data)} alle ${b.orario}\n\nLo slot verrà liberato e la prenotazione sparirà dal Calendario. Resterà visibile nel Report come "Annullata".`);
+    const ok = confirm(`Annullare la prenotazione di ${b.nome}?\n\n${b.spazio}\n${periodo(b)} — ${b.orario}\n\nLo slot verrà liberato e la prenotazione sparirà dal Calendario. Resterà visibile nel Report come "Annullata".`);
     if(!ok) return;
     const nota = prompt('Motivo dell\'annullamento (facoltativo, es. "disdetta del richiedente"):');
     if(nota === null) return; // Annulla: nessuna modifica
@@ -823,7 +1059,7 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
       alert('Annullamento non riuscito. Se il problema persiste, verifica di aver eseguito lo script SQL per lo stato "annullata" (vedi istruzioni).');
       return;
     }
-    showEsitoPanel(updated[0], 'reportEsitoPanel');
+    if(!updated[0].riservato_per) showEsitoPanel(updated[0], 'reportEsitoPanel');
     renderReport();
     updatePendingBadge();
   }
@@ -833,16 +1069,29 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
     if(!list.length){ alert('Nessuna prenotazione da esportare.'); return; }
     const statusLabel = STATUS_LABEL;
     const rows = list.map(b=>({
-      'Data': b.data, 'Orario': b.orario, 'Spazio': b.spazio, 'Evento': b.tipo_evento,
+      'Data': b.data, 'Data fine': b.data_fine||'', 'Orario': b.orario, 'Spazio': b.spazio, 'Evento': b.tipo_evento,
       'Nome e Cognome': b.nome, 'Indirizzo': b.indirizzo, 'CAP e Località': b.cap,
       'Telefono': b.telefono, 'Email': b.email, 'Email (dati anagrafici)': b.email2,
       'Referente visita/chiavi': b.contatto_visita, 'Stato': statusLabel[b.status]||b.status,
-      'Nota (rifiuto/annullamento)': b.nota_rifiuto||'', 'Inviata il': b.created_at
+      'Nota (rifiuto/annullamento)': b.nota_rifiuto||'', 'Archiviata': b.archiviata ? 'Sì' : '', 'Inviata il': b.created_at
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
-    ws['!cols'] = [{wch:11},{wch:8},{wch:22},{wch:28},{wch:20},{wch:22},{wch:16},{wch:14},{wch:24},{wch:24},{wch:30},{wch:12},{wch:24},{wch:20}];
+    ws['!cols'] = [{wch:11},{wch:11},{wch:8},{wch:22},{wch:28},{wch:20},{wch:22},{wch:16},{wch:14},{wch:24},{wch:24},{wch:30},{wch:12},{wch:24},{wch:10},{wch:20}];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Prenotazioni');
+
+    // secondo foglio: statistica dell'anno selezionato
+    const anno = Number(document.getElementById('fAnno').value || new Date().getFullYear());
+    const { res, giorniAnno } = calcolaStatistica(list, anno);
+    const statRows = SPAZI.map(s=>{
+      const r = res[s];
+      const row = { 'Spazio': s, 'Prenotazioni confermate': r.pren, 'Giorni occupati': r.giorni.size,
+        'Occupazione %': Number((r.giorni.size / giorniAnno * 100).toFixed(1)) };
+      CATEGORIE.forEach(c=>{ row[c] = r.cat[c] || 0; });
+      MONTHS.forEach((m,i)=>{ row['Giorni ' + m] = r.mesi[i].size; });
+      return row;
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(statRows), 'Statistica ' + anno);
     XLSX.writeFile(wb, 'prenotazioni_sale_oratori.xlsx');
   });
 
@@ -866,7 +1115,7 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
 
   async function renderApprovazione(){
     if(!sb || !currentSession) return;
-    const { data, error } = await sb.from('prenotazioni').select('*').eq('status','pending').order('data', { ascending:true });
+    const { data, error } = await sb.from('prenotazioni').select('*').eq('status','pending').eq('archiviata', false).order('data', { ascending:true });
     const listEl = document.getElementById('approvList');
     const emptyEl = document.getElementById('approvEmpty');
     listEl.innerHTML = '';
@@ -928,6 +1177,90 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
       });
     });
   }
+
+  // ---------- Riserva su più giorni (solo responsabili) ----------
+  async function initRiserva(){
+    const loginSheet = document.getElementById('riservaLoginSheet');
+    const content = document.getElementById('riservaContent');
+    if(!currentSession){
+      loginSheet.style.display='block'; content.style.display='none';
+      loginSheet.innerHTML = loginFormHtml('riserva');
+      document.getElementById('riserva-submit').addEventListener('click', ()=>doLogin('riserva'));
+      return;
+    }
+    if(!(await isResponsabile())){
+      showUnauthorized(loginSheet, content, 'riserva');
+      return;
+    }
+    loginSheet.style.display='none'; content.style.display='block';
+  }
+
+  const riservaForm = document.getElementById('riservaForm');
+  const rDal = document.getElementById('rDal');
+  const rAl = document.getElementById('rAl');
+  rDal.addEventListener('change', ()=>{
+    rAl.min = rDal.value;
+    if(!rAl.value || rAl.value < rDal.value) rAl.value = rDal.value;
+  });
+
+  riservaForm.addEventListener('submit', async (e)=>{
+    e.preventDefault();
+    const okBox = document.getElementById('riservaOk');
+    const errBox = document.getElementById('riservaErr');
+    const btn = document.getElementById('riservaBtn');
+    okBox.style.display='none'; errBox.style.display='none';
+    const fail = (msg)=>{ errBox.textContent = msg; errBox.style.display='block'; };
+
+    const sel = riservaForm.querySelector('input[name="rSpazio"]:checked');
+    const spazio = sel ? sel.value : '';
+    const dal = rDal.value;
+    const al = rAl.value || dal;
+    const per = document.getElementById('rPer').value.trim();
+    const ora = document.getElementById('rOrario').value;
+
+    if(!spazio || !dal || !per){ fail('Compila spazio, data di inizio e "Riservato per".'); return; }
+    if(al < dal){ fail('La data "Al" non può essere precedente alla data "Dal".'); return; }
+    if((new Date(al) - new Date(dal)) / 86400000 + 1 > 366){ fail('Il periodo non può superare un anno.'); return; }
+    if(!sb || !currentSession || !(await isResponsabile())){ fail('Solo i responsabili possono inserire riserve.'); return; }
+
+    // Avviso se nel periodo ci sono già prenotazioni (confermate o in attesa) per lo stesso spazio
+    const { data: conflitti } = await sb.from('prenotazioni')
+      .select('id,data,data_fine,orario,nome,status')
+      .eq('spazio', spazio).in('status', ['confirmed','pending']).eq('archiviata', false)
+      .lte('data', al).or(`data.gte.${dal},data_fine.gte.${dal}`);
+    if(conflitti && conflitti.length){
+      const elenco = conflitti.slice(0, 8)
+        .map(c=>`• ${periodo(c)} ${c.orario} — ${c.nome} (${STATUS_LABEL[c.status]})`).join('\n');
+      const altri = conflitti.length > 8 ? `\n… e altre ${conflitti.length - 8}` : '';
+      if(!confirm(`Attenzione: nel periodo scelto ${spazio} ha già ${conflitti.length} prenotazioni:\n\n${elenco}${altri}\n\nInserire comunque la riserva? (Le prenotazioni esistenti non vengono modificate.)`)) return;
+    }
+
+    const email = currentSession.user.email;
+    const record = {
+      email, email2: email,
+      spazio, data: dal, data_fine: al,
+      orario: ora || 'Tutto il giorno',
+      tipo_evento: 'Riserva responsabile',
+      nome: per, riservato_per: per,
+      indirizzo: '—', cap: '—', telefono: '—',
+      status: 'confirmed'
+    };
+
+    btn.disabled = true;
+    const { error } = await sb.from('prenotazioni').insert([record]);
+    btn.disabled = false;
+    if(error){
+      console.error(error);
+      fail('Inserimento non riuscito. Verifica di aver eseguito l\'aggiornamento SQL (colonne "data_fine" e "riservato_per").');
+      return;
+    }
+
+    okBox.textContent = `Riserva inserita: ${spazio}, ${periodo(record)} — ${per}. È già visibile nel Calendario.`;
+    okBox.style.display = 'block';
+    riservaForm.reset();
+    rAl.min = '';
+    riservaForm.querySelectorAll('.room-opt').forEach(o=>o.classList.remove('sel'));
+  });
 
   // ---------- Init ----------
   if(sb){
