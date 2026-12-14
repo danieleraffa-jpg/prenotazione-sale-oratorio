@@ -6,8 +6,9 @@
 <title>Prenotazione sale — Oratori di Mendrisio</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- Librerie copiate nel sito (versione fissa): xlsx 0.18.5, supabase-js 2.119.2 -->
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/supabase.js"></script>
 <style>
   :root{
     --stone:#EAE3D3; --stone-dark:#DCD2BA;
@@ -421,6 +422,9 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 const GMAIL_ACCOUNT = 'amministrazioneparrocchiale@gmail.com';
 /* ============================================================ */
 
+// Impedisce che l'app venga caricata dentro un iframe di un altro sito (clickjacking)
+if (window.top !== window.self) { window.top.location = window.location.href; }
+
 (function(){
   const configOk = !SUPABASE_URL.startsWith('INSERISCI') && !SUPABASE_ANON_KEY.startsWith('INSERISCI');
   if(!configOk){ document.getElementById('configWarning').style.display='block'; }
@@ -621,7 +625,7 @@ const GMAIL_ACCOUNT = 'amministrazioneparrocchiale@gmail.com';
     const myId = ++riservaCheckId;
     riservaMsg = '';
     riservaWarn.style.display = 'none';
-    if(sb && sel && d){
+    if(sb && sel && /^\d{4}-\d{2}-\d{2}$/.test(d)){
       const { data, error } = await sb.from('prenotazioni')
         .select('data,data_fine,riservato_per')
         .eq('spazio', sel.value).eq('status','confirmed').eq('archiviata', false)
@@ -688,6 +692,11 @@ const GMAIL_ACCOUNT = 'amministrazioneparrocchiale@gmail.com';
         riservaWarn.textContent = 'Lo spazio è riservato nella data scelta: scegli un\'altra data oppure l\'altro oratorio.';
         riservaWarn.style.display = 'block';
       } else {
+        if(error.message && error.message.indexOf('Troppe richieste') !== -1){
+          bannerErr.textContent = error.message + '. Per informazioni: tel. +41 91 646 88 69 (Lu–Ve 9.00–11.30).';
+        } else {
+          bannerErr.textContent = "Alcuni campi obbligatori non sono stati compilati, oppure c'è stato un problema di connessione. Controlla il modulo e riprova.";
+        }
         bannerErr.style.display='block';
       }
       return;
@@ -721,7 +730,8 @@ const GMAIL_ACCOUNT = 'amministrazioneparrocchiale@gmail.com';
       const start = isoOf(new Date(calCursor.getFullYear(), calCursor.getMonth()-1, 1));
       const end = isoOf(new Date(calCursor.getFullYear(), calCursor.getMonth()+2, 0));
       // senza login si possono leggere solo alcune colonne (niente dati personali)
-      const cols = currentSession ? '*' : 'id,data,data_fine,orario,spazio,tipo_evento,status,riservato_per';
+      // il calendario non mostra mai dati personali, neanche ai responsabili collegati
+      const cols = 'id,data,data_fine,orario,spazio,tipo_evento,status,riservato_per';
       // include anche le riserve iniziate prima ma che proseguono nel periodo mostrato
       const { data, error } = await sb.from('prenotazioni').select(cols).eq('status','confirmed').eq('archiviata', false)
         .lte('data', end).or(`data.gte.${start},data_fine.gte.${start}`);
@@ -758,7 +768,7 @@ const GMAIL_ACCOUNT = 'amministrazioneparrocchiale@gmail.com';
         chip.className = 'chip ' + (b.spazio.includes('Giovanni') ? 'sg' : 'sm') + (b.riservato_per ? ' res' : '');
         chip.textContent = b.riservato_per
           ? 'Riservato: ' + b.riservato_per
-          : (b.orario||'') + ' ' + (b.nome || b.tipo_evento || '');
+          : (b.orario||'') + ' Occupato';
         chip.addEventListener('click', ()=>showDayList(iso, byDate[iso]));
         cell.appendChild(chip);
       });
@@ -781,7 +791,7 @@ const GMAIL_ACCOUNT = 'amministrazioneparrocchiale@gmail.com';
       row.className='booking-row';
       const meta = b.riservato_per
         ? `Riservato per ${escapeHtml(b.riservato_per)} · ${escapeHtml(periodo(b))}`
-        : `${b.nome ? escapeHtml(b.nome) + ' · ' : ''}${escapeHtml(b.tipo_evento||'')}`;
+        : `Occupato · ${escapeHtml(b.tipo_evento||'')}`;
       row.innerHTML = `<div><strong>${escapeHtml(b.orario||'—')} · ${escapeHtml(b.spazio)}</strong>
         <div class="meta">${meta}</div></div>
         <span class="status-tag confirmed">Confermata</span>`;
@@ -1219,6 +1229,7 @@ const GMAIL_ACCOUNT = 'amministrazioneparrocchiale@gmail.com';
     const ora = document.getElementById('rOrario').value;
 
     if(!spazio || !dal || !per){ fail('Compila spazio, data di inizio e "Riservato per".'); return; }
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(dal) || !/^\d{4}-\d{2}-\d{2}$/.test(al)){ fail('Date non valide.'); return; }
     if(al < dal){ fail('La data "Al" non può essere precedente alla data "Dal".'); return; }
     if((new Date(al) - new Date(dal)) / 86400000 + 1 > 366){ fail('Il periodo non può superare un anno.'); return; }
     if(!sb || !currentSession || !(await isResponsabile())){ fail('Solo i responsabili possono inserire riserve.'); return; }
