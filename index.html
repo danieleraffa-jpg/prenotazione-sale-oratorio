@@ -627,15 +627,15 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
     riservaWarn.style.display = 'none';
     if(sb && sel && /^\d{4}-\d{2}-\d{2}$/.test(d)){
       const { data, error } = await sb.from('prenotazioni')
-        .select('data,data_fine,riservato_per')
+        .select('data,data_fine,is_riserva')
         .eq('spazio', sel.value).eq('status','confirmed').eq('archiviata', false)
-        .not('riservato_per', 'is', null)
+        .eq('is_riserva', true)
         .lte('data', d).or(`data.gte.${d},data_fine.gte.${d}`);
       if(myId !== riservaCheckId) return; // nel frattempo è stata scelta un'altra data
       if(!error && data && data.length){
         const r = data[0];
         const quando = (r.data_fine && r.data_fine !== r.data) ? periodo(r) : 'il ' + fmtDate(r.data);
-        riservaMsg = `${sel.value} è riservato ${quando} (${r.riservato_per}). Scegli un'altra data oppure l'altro oratorio.`;
+        riservaMsg = `${sel.value} è riservato ${quando}. Scegli un'altra data oppure l'altro oratorio.`;
         riservaWarn.textContent = riservaMsg;
         riservaWarn.style.display = 'block';
       }
@@ -731,7 +731,9 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
       const end = isoOf(new Date(calCursor.getFullYear(), calCursor.getMonth()+2, 0));
       // senza login si possono leggere solo alcune colonne (niente dati personali)
       // il calendario non mostra mai dati personali, neanche ai responsabili collegati
-      const cols = 'id,data,data_fine,orario,spazio,tipo_evento,status,riservato_per';
+      // il motivo della riserva (riservato_per) lo vedono solo i responsabili collegati
+      const resp = !!currentSession && await isResponsabile();
+      const cols = 'id,data,data_fine,orario,spazio,tipo_evento,status,is_riserva' + (resp ? ',riservato_per' : '');
       // include anche le riserve iniziate prima ma che proseguono nel periodo mostrato
       const { data, error } = await sb.from('prenotazioni').select(cols).eq('status','confirmed').eq('archiviata', false)
         .lte('data', end).or(`data.gte.${start},data_fine.gte.${start}`);
@@ -765,9 +767,9 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
       cell.appendChild(num);
       (byDate[iso]||[]).forEach(b=>{
         const chip = document.createElement('span');
-        chip.className = 'chip ' + (b.spazio.includes('Giovanni') ? 'sg' : 'sm') + (b.riservato_per ? ' res' : '');
-        chip.textContent = b.riservato_per
-          ? 'Riservato: ' + b.riservato_per
+        chip.className = 'chip ' + (b.spazio.includes('Giovanni') ? 'sg' : 'sm') + (b.is_riserva ? ' res' : '');
+        chip.textContent = b.is_riserva
+          ? (b.riservato_per ? 'Riservato: ' + b.riservato_per : 'Riservato')
           : (b.orario||'') + ' Occupato';
         chip.addEventListener('click', ()=>showDayList(iso, byDate[iso]));
         cell.appendChild(chip);
@@ -789,8 +791,8 @@ if (window.top !== window.self) { window.top.location = window.location.href; }
     bookings.forEach(b=>{
       const row = document.createElement('div');
       row.className='booking-row';
-      const meta = b.riservato_per
-        ? `Riservato per ${escapeHtml(b.riservato_per)} · ${escapeHtml(periodo(b))}`
+      const meta = b.is_riserva
+        ? `${b.riservato_per ? 'Riservato per ' + escapeHtml(b.riservato_per) : 'Riservato'} · ${escapeHtml(periodo(b))}`
         : `Occupato · ${escapeHtml(b.tipo_evento||'')}`;
       row.innerHTML = `<div><strong>${escapeHtml(b.orario||'—')} · ${escapeHtml(b.spazio)}</strong>
         <div class="meta">${meta}</div></div>
